@@ -289,7 +289,9 @@ abstract class MetadataDocumentProvider implements Pkcs7AttestedDocumentProvider
     });
     checkResponse(tokenResponse);
     required(tokenResponse.body, 'metadata token');
-    const url = new URL(`${endpoint}/latest/dynamic/instance-identity/pkcs7`);
+    const url = new URL(
+      `${endpoint}/latest/dynamic/instance-identity/${ali ? 'pkcs7' : 'rsa2048'}`,
+    );
     if (ali)
       url.searchParams.set(
         'audience',
@@ -324,7 +326,7 @@ export class AlibabaCloudEcsAttestedDocumentProvider extends MetadataDocumentPro
     super('alibaba', instanceId, options);
   }
 }
-/** AWS EC2 PKCS7 source; never falls back to tokenless metadata access after IMDSv2 token retrieval fails. */
+/** AWS EC2 RSA-2048 PKCS7 source using IMDSv2 without falling back to tokenless access or SHA-1. */
 export class AwsEc2Pkcs7AttestedDocumentProvider extends MetadataDocumentProvider {
   /**
    * Creates an EC2 document source without sending requests.
