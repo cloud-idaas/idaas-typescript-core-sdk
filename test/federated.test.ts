@@ -91,15 +91,47 @@ describe('Federated authentication and metadata contracts', () => {
       await provider.getAttestedDocument();
       assert.equal(requests.length, 2);
       assert.equal(requests[0]!.method, 'PUT');
-      assert(Object.values(requests[1]!.headers!).includes('metadata-token'));
+      assert.equal(requests[0]!.url, 'http://metadata.test/latest/api/token');
+      const documentRequest = requests[1]!;
+      assert.equal(documentRequest.method, 'GET');
+      const documentUrl = new URL(documentRequest.url);
+      assert.equal(
+        documentUrl.pathname,
+        vendor === 'alibaba'
+          ? '/latest/dynamic/instance-identity/pkcs7'
+          : '/latest/dynamic/instance-identity/rsa2048',
+      );
+      const tokenHeader =
+        vendor === 'alibaba' ? 'X-aliyun-ecs-metadata-token' : 'X-aws-ec2-metadata-token';
+      assert.equal(documentRequest.headers?.[tokenHeader], 'metadata-token');
       if (vendor === 'alibaba')
-        assert.equal(
-          JSON.parse(new URL(requests[1]!.url).searchParams.get('audience')!).aud,
-          'instance',
-        );
+        assert.equal(JSON.parse(documentUrl.searchParams.get('audience')!).aud, 'instance');
       provider.close();
     });
   }
+  it('fails an AWS RSA-2048 metadata request without trying the legacy signature endpoint', async () => {
+    const paths: string[] = [];
+    const provider = new AwsEc2Pkcs7AttestedDocumentProvider({
+      metadataEndpoint: 'http://metadata.test',
+      httpClient: {
+        async send(request) {
+          paths.push(new URL(request.url).pathname);
+          const isTokenRequest = request.method === 'PUT';
+          return {
+            statusCode: isTokenRequest ? 200 : 404,
+            headers: {},
+            body: isTokenRequest ? 'metadata-token' : '',
+          };
+        },
+      },
+    });
+    try {
+      await assert.rejects(provider.getAttestedDocument(), { statusCode: 404 });
+      assert.deepEqual(paths, ['/latest/api/token', '/latest/dynamic/instance-identity/rsa2048']);
+    } finally {
+      provider.close();
+    }
+  });
   it('sends PCA certificate fields, validates private key matching, and generates assertions with jose', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'idaas-pca-'));
     const previous = process.env.IDAAS_TEST_PCA_KEY;
