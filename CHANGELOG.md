@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.4
+
+- Fetch AWS EC2 identity signatures from IMDSv2 `/rsa2048` (RSA-2048/SHA-256). Before upgrading, add the [RSA-2048 certificate for your AWS Region](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/regions-certs.html) to the IDaaS trust source. Keep the existing DSA certificates while older clients still use `/pkcs7`.
+
 ## 0.1.0-beta.3
 
 - Identify Core in generated User-Agent headers as `idaas-typescript-core-sdk/<version>`.
