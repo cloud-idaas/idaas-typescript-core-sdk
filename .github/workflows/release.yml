@@ -34,6 +34,8 @@ jobs:
           package-manager-cache: false
       - name: Pin npm
         run: npm install --global npm@11.21.1
+      - name: Audit locked dependencies
+        run: npm run audit:deps
       - name: Prepare verified release candidate
         run: node scripts/release.cjs prepare --directory "$RUNNER_TEMP/npm-release"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

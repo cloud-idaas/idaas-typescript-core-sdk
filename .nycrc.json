@@ -1,6 +1,6 @@
 {
   "include": ["src/**/*.ts"],
   "extension": [".ts"],
-  "reporter": ["text-summary", "json-summary"],
+  "reporter": ["text-summary", "json-summary", "lcovonly"],
   "all": true
 }

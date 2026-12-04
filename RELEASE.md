@@ -11,6 +11,8 @@ Version-tag pushes to GitHub run `release.yml` automatically. The tag must be `v
 
 After initial setup, each matching tag is verified and published without workflow inputs, publishing switches, or per-release approval. Declared dependency versions must be available in the registry. A failed check stops publication.
 
+CI and release verification run `npm run audit:deps` against the lockfile. Any runtime advisory or a high or critical development advisory blocks the check.
+
 ## Versions and channels
 
 Update package versions, dependency versions, lockfiles, and user-facing release notes before creating a release tag. Published versions are immutable.

@@ -1,7 +1,10 @@
+import type { HumanProviderOptions } from './human-federated-oidc-token-provider';
+import { humanSource } from './human-transport';
 import { CachedResultSupplier, type CacheOptions } from './cache';
 import { registerPluginNames } from './plugin-registry';
 import { environment, normalizeScope, record, required, validateConfig } from './config';
 import {
+  ClientException,
   ConfigException,
   CredentialException,
   IDaaSUnexpectedException,
@@ -29,7 +32,40 @@ import {
   type PluginCredentialProvider,
 } from './types';
 
+const federationDenials = new Set([
+  'authorization_server_disabled',
+  'access_denied',
+  'insufficient_scope',
+  'invalid_client',
+  'invalid_client_assertion',
+  'invalid_client_assertion_type',
+  'invalid_client_credential',
+  'invalid_application_federated_credential_name',
+  'invalid_federated_credential_provider',
+  'invalid_grant',
+  // EIAM2 also uses invalid_request when the resource server withdraws the client's grant.
+  'invalid_request',
+  'invalid_scope',
+  'invalid_target',
+  'invalid_token',
+  'operation_denied_by_license',
+  'unauthorized_client',
+  'unauthorized_scope',
+  'authorization_rule_disallowed',
+]);
+
+function deniesFederation(error: ClientException): boolean {
+  if (error.statusCode === 401 || error.statusCode === 403) return true;
+  if (error.statusCode === 404)
+    return ['application_federated_credential_not_found', 'scope_not_found'].includes(
+      error.errorCode,
+    );
+  return error.statusCode === 400 && federationDenials.has(error.errorCode);
+}
+
 export interface CredentialProviderOptions {
+  /** Factory-owned human session options; injected OIDC sources remain caller-owned. */
+  humanSession?: Pick<HumanProviderOptions, 'cachePath' | 'userCodeHandler'>;
   httpClient?: HttpClient;
   clientSecretSupplier?: SecretSupplier;
   clientAssertionProvider?: JwtClientAssertionProvider;
@@ -131,7 +167,7 @@ export function parseTokenResponse(input: unknown, started = Date.now()): IDaaSC
 export class IDaaSMachineCredentialProvider implements IDaaSCredentialProvider, OidcTokenProvider {
   private readonly config: IDaaSClientConfig;
   private readonly http: HttpClient;
-  private readonly cache: CachedResultSupplier<IDaaSCredential>;
+  private cache: CachedResultSupplier<IDaaSCredential>;
   private readonly secret: SecretSupplier;
   private readonly assertion?: JwtClientAssertionProvider;
   private readonly oidc?: OidcTokenProvider;
@@ -151,6 +187,12 @@ export class IDaaSMachineCredentialProvider implements IDaaSCredentialProvider, 
     this.options = { ...options, plugins: options.plugins ? [...options.plugins] : undefined };
     this.config = validateConfig(config, options);
     const auth = this.config.authnConfiguration;
+    if (auth.identityType === 'HUMAN' && !options.oidcTokenProvider) {
+      throw new ConfigException(
+        'Use IDaaSCredentialProviderFactory for human login or provide an OidcTokenProvider',
+        'MissingOidcTokenProvider',
+      );
+    }
     this.http = options.httpClient || new DefaultHttpClient(this.config.httpConfiguration);
     this.secret = options.clientSecretSupplier || (() => environment(auth.clientSecretEnvVarName));
     this.assertion =
@@ -204,7 +246,11 @@ export class IDaaSMachineCredentialProvider implements IDaaSCredentialProvider, 
       if (!this.plugin)
         throw new ConfigException('Authentication plugin is not registered', 'PluginNotFound');
     }
-    this.cache = new CachedResultSupplier(
+    this.cache = this.createCache();
+  }
+
+  private createCache(): CachedResultSupplier<IDaaSCredential> {
+    return new CachedResultSupplier(
       async () => {
         const value = await this.requestToken({
           grant_type: 'client_credentials',
@@ -212,7 +258,7 @@ export class IDaaSMachineCredentialProvider implements IDaaSCredentialProvider, 
         });
         return { value, expiresAt: value.expiresAt * 1000, ttlMs: value.expiresIn * 1000 };
       },
-      { ...options.cache, failureMode: this.config.failureMode },
+      { ...this.options.cache, failureMode: this.config.failureMode },
     );
   }
   /**
@@ -420,14 +466,31 @@ export class IDaaSMachineCredentialProvider implements IDaaSCredentialProvider, 
       form.client_x509_chain = auth.x509CertChains!;
     }
     const started = Date.now();
-    const response = await this.http.send({
-      url: this.config.tokenEndpoint,
-      method: 'POST',
-      headers,
-      ...(coreTransport ? { userAgent: { configuration: this.config.httpConfiguration } } : {}),
-      body: new URLSearchParams(form).toString(),
-    });
-    const payload = parseJson(response);
+    let payload: unknown;
+    try {
+      const response = await this.http.send({
+        url: this.config.tokenEndpoint,
+        method: 'POST',
+        headers,
+        ...(coreTransport ? { userAgent: { configuration: this.config.httpConfiguration } } : {}),
+        body: new URLSearchParams(form).toString(),
+      });
+      payload = parseJson(response);
+    } catch (error) {
+      if (
+        !this.closed &&
+        form.grant_type === 'client_credentials' &&
+        auth.authnMethod === 'OIDC' &&
+        (auth.identityType === 'HUMAN' || (this.oidc && humanSource in this.oidc)) &&
+        error instanceof ClientException &&
+        deniesFederation(error)
+      ) {
+        // Retire the cache used by this refresh, including any waiters on it.
+        this.cache.close();
+        this.cache = this.createCache();
+      }
+      throw error;
+    }
     const credential = parseTokenResponse(payload, started);
     if (form.grant_type !== 'urn:ietf:params:oauth:grant-type:token-exchange') return credential;
     const exchange = record(payload);

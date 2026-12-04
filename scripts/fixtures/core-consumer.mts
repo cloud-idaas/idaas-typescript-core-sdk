@@ -1,5 +1,8 @@
 import {
   IDaaSClientConfig,
+  HumanFederatedOidcTokenProvider,
+  type HumanProviderOptions,
+  type OidcTokenProvider,
   getSDKVersion,
   buildUserAgent,
   UserAgentMetadata,
@@ -16,9 +19,27 @@ const config: IDaaSClientConfig = {
   tokenEndpoint: 'https://example.test/token',
   scope: 'resource|read',
   httpConfiguration: { userAgentMetadata: { applicationId: 'consumer', hostname: false } },
-  authnConfiguration: { authnMethod: 'CLIENT_SECRET_POST', clientSecretEnvVarName: 'SECRET' },
+  authnConfiguration: {
+    identityType: 'CLIENT',
+    authnMethod: 'CLIENT_SECRET_POST',
+    clientSecretEnvVarName: 'SECRET',
+  },
 };
 const factory: IDaaSCredentialProviderFactory = new IDaaSCredentialProviderFactory();
+const humanOptions: HumanProviderOptions = {
+  userCodeHandler(prompt, signal) {
+    void [prompt.userCode, signal];
+  },
+};
+const human: OidcTokenProvider = new HumanFederatedOidcTokenProvider(
+  {
+    clientId: 'public-client',
+    tokenEndpoint: config.tokenEndpoint,
+    deviceAuthorizationEndpoint: 'https://example.test/device',
+  },
+  humanOptions,
+);
+void human;
 const metadata: UserAgentMetadata = { deploymentEnvironment: 'custom', hostname: 'alias' };
 const version: string = getSDKVersion();
 const userAgent: string = buildUserAgent(undefined, metadata);

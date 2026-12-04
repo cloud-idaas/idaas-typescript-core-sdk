@@ -1,4 +1,5 @@
 import { buildConfiguredUserAgent } from './user-agent';
+import { humanSource, requireVerifiedTls } from './human-transport';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +22,8 @@ const REQUIRED_ERROR_CODES: Readonly<Record<string, string>> = {
   clientX509Certificate: 'ClientX509CertificateNotFound',
   x509CertChains: 'X509CertChainsNotFound',
   pluginName: 'PluginNameNotFound',
+  humanAuthenticateClientId: 'HumanAuthenticateClientIdNotFound',
+  deviceAuthorizationEndpoint: 'DeviceAuthorizationEndpointNotFound',
 };
 
 export function required(value: unknown, field: string): asserts value is string {
@@ -112,11 +115,28 @@ export function validateConfig(
   record(auth, 'authnConfiguration');
   if (!Object.values(TokenAuthnMethod).includes(auth.authnMethod))
     throw new ConfigException('Unsupported authnMethod', 'UnsupportedAuthenticationMethod');
-  if (auth.identityType !== undefined && auth.identityType !== 'CLIENT')
-    throw new ConfigException(
-      'This version supports only CLIENT identities',
-      'UnsupportedIdentity',
-    );
+  if (
+    auth.identityType !== undefined &&
+    auth.identityType !== 'CLIENT' &&
+    auth.identityType !== 'HUMAN'
+  )
+    throw new ConfigException('Unsupported identityType', 'UnsupportedIdentity');
+  if (auth.identityType === 'HUMAN') {
+    if (auth.humanAuthenticateClientId === undefined)
+      auth.humanAuthenticateClientId = 'iap_developer';
+    if (auth.authnMethod !== 'OIDC' || auth.clientDeployEnvironment !== 'COMPUTER')
+      throw new ConfigException(
+        'HUMAN federation requires OIDC and COMPUTER',
+        'InvalidHumanAuthentication',
+      );
+    required(auth.humanAuthenticateClientId, 'humanAuthenticateClientId');
+    required(config.deviceAuthorizationEndpoint, 'deviceAuthorizationEndpoint');
+    if (
+      !config.deviceAuthorizationEndpoint.includes('://') ||
+      endpointUrl(config.deviceAuthorizationEndpoint).protocol !== 'https:'
+    )
+      throw new ConfigException('Device endpoint must use HTTPS', 'InvalidEndpoint');
+  }
   for (const [source, method] of [
     [sources.clientAssertionProvider, 'getClientAssertion'],
     [sources.oidcTokenProvider, 'getOidcToken'],
@@ -143,7 +163,8 @@ export function validateConfig(
     required(auth.privateKeyEnvVarName, 'privateKeyEnvVarName');
   if (['PCA', 'OIDC', 'PKCS7'].includes(auth.authnMethod))
     required(auth.applicationFederatedCredentialName, 'applicationFederatedCredentialName');
-  const fileOidc = auth.authnMethod === 'OIDC' && !sources.oidcTokenProvider;
+  const fileOidc =
+    auth.authnMethod === 'OIDC' && !sources.oidcTokenProvider && auth.identityType !== 'HUMAN';
   if (fileOidc) {
     if (auth.oidcTokenFilePath !== undefined) required(auth.oidcTokenFilePath, 'oidcTokenFilePath');
     else if (auth.oidcTokenFilePathEnvVarName !== undefined)
@@ -187,6 +208,21 @@ export function validateConfig(
   buildConfiguredUserAgent(http);
   if (typeof http.unsafeIgnoreSslCert !== 'boolean')
     throw new ConfigException('unsafeIgnoreSslCert must be a boolean', 'InvalidConfiguration');
+  if (
+    auth.identityType === 'HUMAN' ||
+    (auth.authnMethod === 'OIDC' &&
+      sources.oidcTokenProvider &&
+      humanSource in sources.oidcTokenProvider)
+  ) {
+    requireVerifiedTls(sources.httpClient, http);
+    if (endpointUrl(config.tokenEndpoint).protocol !== 'https:')
+      throw new ConfigException('Human token endpoint must use HTTPS', 'InvalidEndpoint');
+    if (
+      config.developerApiEndpoint &&
+      endpointUrl(config.developerApiEndpoint).protocol !== 'https:'
+    )
+      throw new ConfigException('Human Developer API endpoint must use HTTPS', 'InvalidEndpoint');
+  }
   config.failureMode = config.failureMode === undefined ? 'LENIENT' : config.failureMode;
   if (!['STRICT', 'LENIENT'].includes(config.failureMode))
     throw new ConfigException('Unsupported failureMode', 'InvalidConfiguration');

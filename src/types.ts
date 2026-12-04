@@ -27,7 +27,9 @@ export type ClientDeployEnvironment =
   (typeof ClientDeployEnvironment)[keyof typeof ClientDeployEnvironment];
 export interface IdentityAuthenticationConfiguration {
   authnMethod: TokenAuthnMethod;
-  identityType?: 'CLIENT';
+  identityType?: 'CLIENT' | 'HUMAN';
+  /** Public device-authorization client, independent of the target application clientId. */
+  humanAuthenticateClientId?: string;
   clientSecretEnvVarName?: string;
   privateKeyEnvVarName?: string;
   applicationFederatedCredentialName?: string;
@@ -71,6 +73,8 @@ export interface IDaaSClientConfig {
   clientId: string;
   issuer: string;
   tokenEndpoint: string;
+  /** Required for HUMAN device authorization. */
+  deviceAuthorizationEndpoint?: string;
   /** Default scope, which must be provided explicitly; the SDK never implicitly expands to full PAM permissions. */
   scope: string;
   developerApiEndpoint?: string;

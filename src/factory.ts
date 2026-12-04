@@ -6,6 +6,7 @@ import {
 } from './credential-provider';
 import { type IDaaSClientConfig, type PluginCredentialProvider } from './types';
 import { registerPluginNames } from './plugin-registry';
+import { HumanFederatedOidcTokenProvider } from './human-federated-oidc-token-provider';
 
 /**
  * Manages machine credential providers and scope-isolated caches for beta authentication on Node.js 20/22/24.
@@ -21,6 +22,7 @@ export class IDaaSCredentialProviderFactory {
   private readonly providers = new Map<string, Promise<IDaaSMachineCredentialProvider>>();
   private readonly plugins = new Map<string, PluginCredentialProvider>();
   private closed = false;
+  private human?: HumanFederatedOidcTokenProvider;
   /**
    * Creates an uninitialized factory without reading configuration files or requesting tokens.
    * @param options - Injected HTTP, authentication sources, plugins, and cache options.
@@ -59,19 +61,43 @@ export class IDaaSCredentialProviderFactory {
     if (this.initialization) return this.initialization;
     this.initialization = Promise.resolve()
       .then(async () => {
+        if (this.closed) throw new ConfigException('Factory is closed', 'Closed');
         const config =
           typeof configOrPath === 'object'
             ? validateConfig(configOrPath, this.options)
             : await loadConfig(configOrPath, this.options);
-        const provider = this.create(config);
+        if (this.closed) throw new ConfigException('Factory is closed', 'Closed');
+        let provider: IDaaSMachineCredentialProvider | undefined;
         try {
+          if (
+            config.authnConfiguration.identityType === 'HUMAN' &&
+            !this.options.oidcTokenProvider
+          ) {
+            this.human = new HumanFederatedOidcTokenProvider(
+              {
+                clientId: config.authnConfiguration.humanAuthenticateClientId!,
+                tokenEndpoint: config.tokenEndpoint,
+                deviceAuthorizationEndpoint: config.deviceAuthorizationEndpoint!,
+                idaasInstanceId: config.idaasInstanceId,
+              },
+              {
+                ...this.options.humanSession,
+                httpClient: this.options.httpClient,
+                httpConfiguration: config.httpConfiguration,
+                cache: { ...this.options.cache, failureMode: config.failureMode },
+              },
+            );
+          }
+          provider = this.create(config);
           await provider.getCredential();
           if (this.closed) throw new ConfigException('Factory is closed', 'Closed');
           this.config = config;
           this.providers.set(config.scope, Promise.resolve(provider));
           this.logInitialization(false);
         } catch (error) {
-          provider.close();
+          provider?.close();
+          this.human?.close();
+          this.human = undefined;
           throw error;
         }
       })
@@ -124,6 +150,7 @@ export class IDaaSCredentialProviderFactory {
   private create(config: IDaaSClientConfig): IDaaSMachineCredentialProvider {
     return new IDaaSMachineCredentialProvider(config, {
       ...this.options,
+      oidcTokenProvider: this.options.oidcTokenProvider || this.human,
       plugins: [...new Set(this.plugins.values())],
     });
   }
@@ -144,11 +171,13 @@ export class IDaaSCredentialProviderFactory {
    */
   async close(): Promise<void> {
     this.closed = true;
+    this.human?.close();
     await this.initialization?.catch(() => undefined);
     const providers = await Promise.allSettled(this.providers.values());
     for (const result of providers) if (result.status === 'fulfilled') result.value.close();
     this.providers.clear();
     this.config = undefined;
+    this.human = undefined;
   }
   /**
    * Initializes the default factory for this package instance, requiring successful initial beta warmup.

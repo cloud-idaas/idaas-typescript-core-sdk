@@ -56,7 +56,7 @@ Configuration can be supplied as an object or JSON file. File selection is: an e
 
 See the exported `IDaaSClientConfig` type for authentication-specific field definitions. Await initialization before obtaining providers. Call `getIDaaSCredentialProvider(scope)` for a different authorized scope. `getAccessToken()` returns a bearer token; pass it only to the intended service.
 
-Pass custom sources to `new IDaaSCredentialProviderFactory(options)` or `new IDaaSMachineCredentialProvider(config, options)`. Object and file initialization use the same validation. Injected sources take precedence and do not require unused environment variable names or deployment settings. `clientDeployEnvironment` is validated only when selecting a default OIDC file or built-in PKCS7 source; injected sources and explicit OIDC file configuration ignore it, including unsupported values. For built-in OIDC files, selection is `oidcTokenFilePath`, then the variable named by `oidcTokenFilePathEnvVarName`, then the default ServiceAccount file in a supported Kubernetes environment. A selected empty or unavailable source fails without fallback.
+Pass custom sources to `new IDaaSCredentialProviderFactory(options)` or `new IDaaSMachineCredentialProvider(config, options)`. Object and file initialization use the same validation. For HUMAN, `clientDeployEnvironment` must be `COMPUTER` and `deviceAuthorizationEndpoint` is required even with an injected OIDC source. For CLIENT, injected sources take precedence and `clientDeployEnvironment` is validated only when selecting a default OIDC file or built-in PKCS7 source; injected sources and explicit OIDC file configuration ignore it, including unsupported values. For built-in OIDC files, selection is `oidcTokenFilePath`, then the variable named by `oidcTokenFilePathEnvVarName`, then the default ServiceAccount file in a supported Kubernetes environment. A selected empty or unavailable source fails without fallback.
 
 PCA preserves the complete PEM chain, including leaf or root certificates supplied by the caller. The server checks intermediate certificate limits, trust, and authorization. External assertions do not require a local private key. Plugins return a nonempty `accessToken`, finite positive `expiresIn`, and a Bearer `tokenType`; optional `expiresAt` uses Unix seconds. Core takes the earlier of `expiresAt` and the plugin call start plus `expiresIn`, and rejects expired results.
 
@@ -102,8 +102,12 @@ HTTP errors expose the status, recognized protocol codes, and available request 
 
 ## Examples and support
 
-See [examples](examples) for CommonJS, ESM, and TypeScript samples. Report issues through [GitHub Issues](https://github.com/cloud-idaas/idaas-typescript-core-sdk/issues). Development instructions are in the repository's [contribution guide](https://github.com/cloud-idaas/idaas-typescript-core-sdk/blob/master/CONTRIBUTING.md).
+See [examples](examples) for CommonJS, ESM, and TypeScript samples. Report vulnerabilities privately using the [security policy](SECURITY.md). Report other issues through [GitHub Issues](https://github.com/cloud-idaas/idaas-typescript-core-sdk/issues). Development instructions are in the repository's [contribution guide](https://github.com/cloud-idaas/idaas-typescript-core-sdk/blob/master/CONTRIBUTING.md).
 
 ## License
 
 [Apache License 2.0](LICENSE).
+
+## Human federation for local development
+
+Requires Core `0.1.1-beta.0` or later. Use `HUMAN + OIDC + COMPUTER` for device authorization followed by target application authentication. Keep the human client and scope separate from the target application. See [configuration, cache migration and setup](docs/human-federation.md).

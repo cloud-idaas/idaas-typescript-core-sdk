@@ -27,6 +27,8 @@ export interface HttpRequest {
     additionalComponents?: readonly string[];
   };
   body?: string;
+  /** Optional cancellation signal for the entire request, including reading the response body. */
+  signal?: AbortSignal;
 }
 export interface HttpResponse {
   statusCode: number;
@@ -118,6 +120,7 @@ export class DefaultHttpClient implements HttpClient {
             headers,
             agent: tls ? this.httpsAgent : this.httpAgent,
             rejectUnauthorized: !this.config.unsafeIgnoreSslCert,
+            signal: request.signal,
           },
           (response) => {
             void readResponse(response).then(resolve, reject);
@@ -174,9 +177,21 @@ export class DefaultHttpClient implements HttpClient {
 }
 // Pass through only protocol codes the SDK recognizes. Unknown response values are untrusted.
 const knownErrorCodes = new Set([
+  'authorization_server_disabled',
+  'authorization_pending',
+  'slow_down',
+  'expired_token',
   'access_denied',
   'insufficient_scope',
   'invalid_client',
+  'invalid_client_assertion',
+  'invalid_client_assertion_type',
+  'invalid_client_credential',
+  'invalid_application_federated_credential_name',
+  'invalid_federated_credential_provider',
+  'application_federated_credential_not_found',
+  'scope_not_found',
+  'operation_denied_by_license',
   'invalid_grant',
   'invalid_request',
   'invalid_scope',

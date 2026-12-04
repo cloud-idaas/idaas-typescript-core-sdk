@@ -56,7 +56,7 @@ try {
 
 认证方式专属字段见公开的 `IDaaSClientConfig` 类型。获取提供者前须等待初始化完成。访问其他已授权 scope 时，调用 `getIDaaSCredentialProvider(scope)`。`getAccessToken()` 返回 Bearer Token，仅用于预期的目标服务。
 
-通过 `new IDaaSCredentialProviderFactory(options)` 或 `new IDaaSMachineCredentialProvider(config, options)` 注入来源。对象和文件初始化采用相同校验。注入来源优先，不要求未使用的环境变量名或部署环境。仅选择默认 OIDC 文件或内置 PKCS7 来源时校验 `clientDeployEnvironment`；注入来源或显式 OIDC 文件配置会忽略该字段，包括不受支持的值。内置 OIDC 文件依次选择 `oidcTokenFilePath`、`oidcTokenFilePathEnvVarName` 指定的变量、受支持 Kubernetes 环境的默认 ServiceAccount 文件；选中来源为空或不可用时失败，不回退。
+通过 `new IDaaSCredentialProviderFactory(options)` 或 `new IDaaSMachineCredentialProvider(config, options)` 注入来源。对象和文件初始化采用相同校验。HUMAN 配置即使注入 OIDC 来源，也须指定 `clientDeployEnvironment` 为 `COMPUTER` 并提供 `deviceAuthorizationEndpoint`。CLIENT 配置优先使用注入来源，仅选择默认 OIDC 文件或内置 PKCS7 来源时校验 `clientDeployEnvironment`；注入来源或显式 OIDC 文件配置会忽略该字段，包括不受支持的值。内置 OIDC 文件依次选择 `oidcTokenFilePath`、`oidcTokenFilePathEnvVarName` 指定的变量、受支持 Kubernetes 环境的默认 ServiceAccount 文件；选中来源为空或不可用时失败，不回退。
 
 PCA 完整保留调用方提供的 PEM 链，包括其中的叶子或根证书。服务端检查中间证书数量、信任及授权；外部断言不要求本地私钥。插件返回非空 `accessToken`、有限正数 `expiresIn` 和 Bearer `tokenType`，可选 `expiresAt` 使用 Unix 秒。Core 取 `expiresAt` 与插件调用开始加 `expiresIn` 的较早期限，并拒绝过期结果。
 
@@ -102,8 +102,12 @@ HTTP 异常公开状态、已知协议错误码和可用的请求标识。未知
 
 ## 示例与支持
 
-[examples](examples) 提供 CommonJS、ESM 和 TypeScript 示例。问题反馈请使用 [GitHub Issues](https://github.com/cloud-idaas/idaas-typescript-core-sdk/issues)，开发说明见源码仓库的[贡献指南](https://github.com/cloud-idaas/idaas-typescript-core-sdk/blob/master/CONTRIBUTING.md)。
+[examples](examples) 提供 CommonJS、ESM 和 TypeScript 示例。安全漏洞请通过[安全策略](SECURITY.md)中的私密渠道报告。其他问题请使用 [GitHub Issues](https://github.com/cloud-idaas/idaas-typescript-core-sdk/issues)，开发说明见源码仓库的[贡献指南](https://github.com/cloud-idaas/idaas-typescript-core-sdk/blob/master/CONTRIBUTING.md)。
 
 ## 许可证
 
 [Apache License 2.0](LICENSE)。
+
+## 人员联邦本地调试
+
+此功能需要 Core `0.1.1-beta.0` 或更高版本。配置 `HUMAN + OIDC + COMPUTER`，通过设备授权获取人员会话，再以 OIDC 断言换取目标应用凭据。人员客户端与目标应用的 clientId、scope 分开配置；会话缓存按实例和端点隔离。参见[配置、缓存迁移和启动步骤](docs/human-federation.md)。

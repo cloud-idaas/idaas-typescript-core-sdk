@@ -7,3 +7,11 @@ export * from './authentication';
 export * from './credential-provider';
 export * from './factory';
 export * from './user-agent';
+
+export { HumanFederatedOidcTokenProvider } from './human-federated-oidc-token-provider';
+export type {
+  HumanCredential,
+  DeviceAuthorizationPrompt,
+  HumanSessionConfiguration,
+  HumanProviderOptions,
+} from './human-federated-oidc-token-provider';
