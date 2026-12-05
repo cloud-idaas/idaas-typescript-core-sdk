@@ -122,9 +122,16 @@ jobs:
           fi
 
           npm dist-tag add "$package@$VERSION" latest
-          latest_version=$(npm view "$package@latest" version --json --prefer-online)
-          if [[ "$latest_version" != "\"$VERSION\"" ]]; then
-            printf 'Expected latest to point to %s. npm returned %s.\n' "$VERSION" "$latest_version" >&2
-            exit 1
-          fi
-          printf 'Verified %s latest points to %s.\n' "$package" "$VERSION"
+          # Package metadata can lag a successful tag update. Read the dist-tags directly.
+          for delay in 0 1 2 4 8; do
+            sleep "$delay"
+            if latest_version=$(npm dist-tag ls "$package" --prefer-online --fetch-retries=0 --fetch-timeout=5000 |
+              awk '$1 == "latest:" { print $2 }') &&
+              [[ "$latest_version" == "$VERSION" ]]; then
+              printf 'Verified %s latest points to %s.\n' "$package" "$VERSION"
+              exit 0
+            fi
+          done
+          printf 'Expected latest to point to %s. Last observed value was %s.\n' \
+            "$VERSION" "${latest_version:-unavailable}" >&2
+          exit 1
