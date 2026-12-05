@@ -19,6 +19,8 @@ Update package versions, dependency versions, lockfiles, and user-facing release
 
 Prereleases use `beta` and stable releases use `latest`. Publishing an older version does not move these channels backwards. Each package is released independently.
 
+To change the default installation to an already published Core SDK version, run **Publish npm package** from the default branch and enter the exact version. The default dry run verifies the version and displays the current npm tags. Clear **dry_run** to update and verify `latest`. Enable `npm dist-tag` for the `release.yml` Trusted Publisher to allow this update.
+
 For development commands, see [CONTRIBUTING.md](CONTRIBUTING.md). npm packages include runtime files, public declarations, usage examples, READMEs, release notes, and the license; contributor and publishing guides remain in the source repository.
 
 Reference: [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/).
