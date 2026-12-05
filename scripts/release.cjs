@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
 const {
   PUBLIC_SCOPE,
   PACKAGES,
@@ -339,7 +340,52 @@ function publishChannel(pkg, root, execute = npm) {
     : channel;
 }
 
-function publish(root, directory, env = process.env, hooks = {}) {
+async function promoteLatest(pkg, root, execute, wait) {
+  // Read the dist-tag endpoint because package metadata can lag a successful update.
+  const readLatest = () => {
+    const tags = execute(
+      [
+        'dist-tag',
+        'ls',
+        pkg.name,
+        '--registry=' + REGISTRY,
+        '--prefer-online',
+        '--fetch-retries=0',
+        '--fetch-timeout=5000',
+      ],
+      root,
+      CAPTURE,
+    );
+    return /^latest: (\S+)$/m.exec(tags)?.[1];
+  };
+  const current = readLatest();
+  if (current && compareVersions(pkg.version, current) <= 0) return;
+
+  execute(
+    ['dist-tag', 'add', pkg.name + '@' + pkg.version, 'latest', '--registry=' + REGISTRY],
+    root,
+  );
+  let observed;
+  for (const delay of [0, 1000, 2000, 4000, 8000]) {
+    if (delay) await wait(delay);
+    try {
+      observed = readLatest();
+    } catch {
+      continue;
+    }
+    if (observed === pkg.version) return;
+  }
+  throw new Error(
+    'Unable to verify latest for ' +
+      pkg.name +
+      '@' +
+      pkg.version +
+      '. Last observed: ' +
+      (observed || 'unavailable'),
+  );
+}
+
+async function publish(root, directory, env = process.env, hooks = {}) {
   const context = tagContext(root, env, hooks.run || run);
   assert(
     env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
@@ -392,19 +438,20 @@ function publish(root, directory, env = process.env, hooks = {}) {
       'This package version already exists with different contents',
     );
     console.log('Identical package version is already published: ' + pkg.name + '@' + pkg.version);
-    return;
+  } else {
+    execute(
+      [
+        'publish',
+        file,
+        '--ignore-scripts',
+        '--access=public',
+        '--tag=' + publishChannel(pkg, root, execute),
+        '--registry=' + REGISTRY,
+      ],
+      root,
+    );
   }
-  execute(
-    [
-      'publish',
-      file,
-      '--ignore-scripts',
-      '--access=public',
-      '--tag=' + publishChannel(pkg, root, execute),
-      '--registry=' + REGISTRY,
-    ],
-    root,
-  );
+  if (pkg.version.includes('-')) await promoteLatest(pkg, root, execute, hooks.sleep || sleep);
 }
 
 module.exports = {
@@ -429,7 +476,7 @@ if (require.main === module) {
     );
     const root = path.resolve(__dirname, '..');
     if (command === 'prepare') await prepare(root, args.directory);
-    else if (command === 'publish') publish(root, path.resolve(args.directory));
+    else if (command === 'publish') await publish(root, path.resolve(args.directory));
     else throw new Error('Unknown release command');
   })().catch((error) => {
     console.error(error.message);

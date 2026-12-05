@@ -54,6 +54,7 @@ function fixture(dependencies = {}, version = '0.1.0-beta.1') {
     fs.writeFileSync(path.join(candidate, 'manifest.json'), JSON.stringify(manifest));
   save();
   const calls = [];
+  let latest = '0.1.0-beta.0';
   const hooks = {
     run(_command, args) {
       return args[0] === 'status' ? '' : COMMIT;
@@ -64,6 +65,8 @@ function fixture(dependencies = {}, version = '0.1.0-beta.1') {
     npm(args) {
       calls.push(args);
       if (args[0] === 'view') throw new Error('npm error code E404');
+      if (args[0] === 'dist-tag' && args[1] === 'ls') return 'latest: ' + latest;
+      if (args[0] === 'dist-tag' && args[1] === 'add') latest = pkg.version;
       return '';
     },
   };
@@ -83,14 +86,14 @@ describe('Automatic npm tag releases', () => {
     for (const version of ['01.0.0', '1.0.0-01', '1.0.0-', 'v1.0.0', '1.0.0+build'])
       assert(!release.VERSION.test(version));
   });
-  it('rejects branch pushes and manual workflow dispatches before publishing', () => {
+  it('rejects branch pushes and manual workflow dispatches before publishing', async () => {
     const f = fixture();
     for (const change of [
       { GITHUB_EVENT_NAME: 'workflow_dispatch' },
       { GITHUB_REF_TYPE: 'branch' },
       { GITHUB_ACTIONS: 'false' },
     ]) {
-      assert.throws(
+      await assert.rejects(
         () => release.publish(f.root, f.candidate, { ...f.env, ...change }, f.hooks),
         /GitHub tag push/,
       );
@@ -159,9 +162,9 @@ describe('Automatic npm tag releases', () => {
       /Unable to read npm metadata/,
     );
   });
-  it('requires OIDC and verifies the candidate source before any npm operation', () => {
+  it('requires OIDC and verifies the candidate source before any npm operation', async () => {
     const f = fixture();
-    assert.throws(
+    await assert.rejects(
       () =>
         release.publish(
           f.root,
@@ -173,24 +176,27 @@ describe('Automatic npm tag releases', () => {
     );
     f.manifest.commit = OTHER;
     f.save();
-    assert.throws(
+    await assert.rejects(
       () => release.publish(f.root, f.candidate, f.env, f.hooks),
       /verified tag and source/,
     );
     assert.equal(f.calls.length, 0);
   });
-  it('rejects modified archives and path traversal in artifact metadata', () => {
+  it('rejects modified archives and path traversal in artifact metadata', async () => {
     const f = fixture();
     fs.appendFileSync(path.join(f.candidate, f.file), 'tampered');
-    assert.throws(() => release.publish(f.root, f.candidate, f.env, f.hooks), /integrity mismatch/);
+    await assert.rejects(
+      () => release.publish(f.root, f.candidate, f.env, f.hooks),
+      /integrity mismatch/,
+    );
     f.manifest.file = '../package.tgz';
     f.save();
-    assert.throws(() => release.publish(f.root, f.candidate, f.env, f.hooks), /filename/);
+    await assert.rejects(() => release.publish(f.root, f.candidate, f.env, f.hooks), /filename/);
     assert.equal(f.calls.length, 0);
   });
-  it('publishes exactly the verified prerelease archive to the beta dist-tag', () => {
+  it('publishes the verified prerelease to beta before promoting it to latest', async () => {
     const f = fixture();
-    release.publish(f.root, f.candidate, f.env, f.hooks);
+    await release.publish(f.root, f.candidate, f.env, f.hooks);
     const commands = f.calls.filter((args) => args[0] === 'publish');
     assert.equal(commands.length, 1);
     assert.equal(commands[0][1], path.join(f.candidate, f.file));
@@ -199,12 +205,21 @@ describe('Automatic npm tag releases', () => {
         commands[0].includes('--access=public') &&
         commands[0].includes('--ignore-scripts'),
     );
+    const promotion = f.calls.find((args) => args[0] === 'dist-tag' && args[1] === 'add');
+    assert.deepEqual(promotion.slice(0, 4), [
+      'dist-tag',
+      'add',
+      f.pkg.name + '@' + f.pkg.version,
+      'latest',
+    ]);
+    assert(f.calls.indexOf(promotion) > f.calls.indexOf(commands[0]));
     assert(!f.calls.some((args) => args[0] === 'pack' || args[0] === 'run'));
   });
-  it('publishes stable versions to latest without a manual approval flag', () => {
+  it('publishes stable versions to latest without a manual approval flag', async () => {
     const f = fixture({}, '1.0.0');
-    release.publish(f.root, f.candidate, f.env, f.hooks);
+    await release.publish(f.root, f.candidate, f.env, f.hooks);
     assert(f.calls.some((args) => args[0] === 'publish' && args.includes('--tag=latest')));
+    assert(!f.calls.some((args) => args[0] === 'dist-tag'));
   });
   it('compares canonical SemVer precedence without lexical or integer precision errors', () => {
     const ordered = [
@@ -225,7 +240,7 @@ describe('Automatic npm tag releases', () => {
     assert.equal(release.compareVersions('1.2.3', '1.2.3'), 0);
     assert.equal(release.compareVersions('9007199254740993.0.0', '9007199254740992.0.0'), 1);
   });
-  it('automatically publishes backfills without moving latest or beta backwards', () => {
+  it('automatically publishes backfills without moving latest or beta backwards', async () => {
     for (const [version, channel, current] of [
       ['1.0.0', 'latest', '1.1.0'],
       ['0.1.0-beta.2', 'beta', '0.1.0-beta.10'],
@@ -234,13 +249,15 @@ describe('Automatic npm tag releases', () => {
       f.hooks.npm = (args) => {
         f.calls.push(args);
         if (args[2] === 'dist-tags') return JSON.stringify({ [channel]: current });
+        if (args[1] === 'ls') return 'latest: ' + current;
         if (args[0] === 'view') throw new Error('E404');
         return '';
       };
-      release.publish(f.root, f.candidate, f.env, f.hooks);
+      await release.publish(f.root, f.candidate, f.env, f.hooks);
       assert(
         f.calls.some((args) => args[0] === 'publish' && args.includes('--tag=release-' + version)),
       );
+      assert(!f.calls.some((args) => args[1] === 'add'));
       fs.rmSync(f.root, { recursive: true });
       fs.rmSync(f.candidate, { recursive: true });
     }
@@ -263,21 +280,62 @@ describe('Automatic npm tag releases', () => {
       );
     }
   });
-  it('is idempotent for identical published content and rejects version reuse with other content', () => {
+  it('is idempotent for identical published content and rejects version reuse with other content', async () => {
     const f = fixture();
     f.hooks.npm = (args) => {
       f.calls.push(args);
+      if (args[1] === 'ls') return 'latest: ' + f.pkg.version;
       return JSON.stringify({ integrity: f.manifest.integrity });
     };
-    release.publish(f.root, f.candidate, f.env, f.hooks);
-    assert(!f.calls.some((args) => args[0] === 'publish'));
+    await release.publish(f.root, f.candidate, f.env, f.hooks);
+    assert(!f.calls.some((args) => args[0] === 'publish' || args[1] === 'add'));
     f.hooks.npm = () => JSON.stringify({ integrity: 'sha512-ZGlmZmVyZW50' });
-    assert.throws(() => release.publish(f.root, f.candidate, f.env, f.hooks), /different contents/);
+    await assert.rejects(
+      () => release.publish(f.root, f.candidate, f.env, f.hooks),
+      /different contents/,
+    );
   });
-  it('rejects upstream packages changed after candidate validation', () => {
+  it('completes a partial prerelease and retries stale or unavailable tag reads', async () => {
+    const f = fixture();
+    const sleeps = [];
+    let reads = 0;
+    f.hooks.npm = (args) => {
+      f.calls.push(args);
+      if (args[0] === 'view') return JSON.stringify({ integrity: f.manifest.integrity });
+      if (args[1] !== 'ls') return '';
+      if (++reads === 2) throw new Error('Temporary npm read failure');
+      return 'latest: ' + (reads < 4 ? '0.1.0-beta.0' : f.pkg.version);
+    };
+    f.hooks.sleep = (ms) => sleeps.push(ms);
+    await release.publish(f.root, f.candidate, f.env, f.hooks);
+    assert(!f.calls.some((args) => args[0] === 'publish'));
+    assert.equal(f.calls.filter((args) => args[1] === 'add').length, 1);
+    assert.deepEqual(sleeps, [1000, 2000]);
+  });
+  it('fails when the new latest tag never becomes visible', async () => {
+    const f = fixture();
+    const sleeps = [];
+    f.hooks.npm = (args) => {
+      f.calls.push(args);
+      if (args[0] === 'view') return JSON.stringify({ integrity: f.manifest.integrity });
+      if (args[1] === 'ls') return 'latest: 0.1.0-beta.0';
+      return '';
+    };
+    f.hooks.sleep = (ms) => sleeps.push(ms);
+    await assert.rejects(
+      () => release.publish(f.root, f.candidate, f.env, f.hooks),
+      /Unable to verify latest/,
+    );
+    assert.equal(f.calls.filter((args) => args[1] === 'add').length, 1);
+    assert.deepEqual(sleeps, [1000, 2000, 4000, 8000]);
+  });
+  it('rejects upstream packages changed after candidate validation', async () => {
     const f = fixture({ '@cloud-idaas/pam-client-sdk': '0.1.0-beta.1' });
     f.hooks.npm = () => JSON.stringify({ integrity: 'sha512-Y2hhbmdlZA==' });
-    assert.throws(() => release.publish(f.root, f.candidate, f.env, f.hooks), /upstream changed/);
+    await assert.rejects(
+      () => release.publish(f.root, f.candidate, f.env, f.hooks),
+      /upstream changed/,
+    );
   });
   it('automatically waits for upstream publication and validates the downloaded archive', async () => {
     const pkg = { dependencies: { '@cloud-idaas/core-sdk': '0.1.0-beta.1' } };
